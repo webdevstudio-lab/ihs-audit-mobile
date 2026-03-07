@@ -1,7 +1,3 @@
-/**
- * AuditStepSummary.jsx — Étape 9 — Résumé et soumission.
- */
-
 import {
   View,
   Text,
@@ -10,7 +6,7 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
-import { CheckCircle, Circle, Send } from "lucide-react-native";
+import { CheckCircle, Circle, Send, Save } from "lucide-react-native";
 import { SectionCard } from "./AuditUI";
 
 const STEPS_INFO = [
@@ -22,23 +18,30 @@ const STEPS_INFO = [
   { key: "solar", label: "Solaire", icon: "☀️" },
   { key: "fuelTank", label: "Carburant", icon: "⛽" },
   { key: "earthing", label: "Mise à la terre", icon: "🌍" },
+  { key: "clientLoad", label: "Charges clients", icon: "👥" },
 ];
+
+const STEP_LABEL = Object.fromEntries(STEPS_INFO.map((s) => [s.key, s.label]));
 
 export default function AuditStepSummary({
   completedSteps,
   photosCount,
   onSubmit,
   submitting,
+  autoSaving,
+  autoSaveProgress,
   colors,
 }) {
   const total = STEPS_INFO.length;
   const done = completedSteps.length;
   const pct = Math.round((done / total) * 100);
 
+  const isProcessing = submitting || autoSaving;
+
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <SectionCard title="Résumé de l'audit" icon={Send} colors={colors}>
-        {/* Barre de progression */}
+        {/* ── Barre progression sections ── */}
         <View
           style={[styles.progressBg, { backgroundColor: colors.bgElevated }]}
         >
@@ -56,10 +59,53 @@ export default function AuditStepSummary({
           {done}/{total} sections enregistrées ({pct}%)
         </Text>
 
-        {/* Liste sections */}
+        {/* ── Auto-save en cours ── */}
+        {autoSaving && (
+          <View
+            style={[
+              styles.autoSaveBox,
+              { backgroundColor: "#6366F110", borderColor: "#6366F140" },
+            ]}
+          >
+            <ActivityIndicator size={14} color="#6366F1" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.autoSaveTitle, { color: "#6366F1" }]}>
+                Sauvegarde automatique en cours…
+              </Text>
+              <Text style={[styles.autoSaveSub, { color: colors.textMuted }]}>
+                {autoSaveProgress.done}/{autoSaveProgress.total} —{" "}
+                {STEP_LABEL[autoSaveProgress.current] ||
+                  autoSaveProgress.current}
+              </Text>
+              {/* Barre progression auto-save */}
+              <View
+                style={[
+                  styles.autoSaveBar,
+                  { backgroundColor: colors.bgElevated },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.autoSaveBarFill,
+                    {
+                      width:
+                        autoSaveProgress.total > 0
+                          ? `${(autoSaveProgress.done / autoSaveProgress.total) * 100}%`
+                          : "0%",
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* ── Liste sections ── */}
         {STEPS_INFO.map((step) => {
           const isDone = completedSteps.includes(step.key);
+          const isCurrent = autoSaving && autoSaveProgress.current === step.key;
           const nPhotos = photosCount[step.key] || 0;
+
           return (
             <View
               key={step.key}
@@ -81,58 +127,74 @@ export default function AuditStepSummary({
                     )}
                   </Text>
                 )}
+                {!isDone && !isCurrent && (
+                  <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                    Non enregistrée — sera sauvegardée à la soumission
+                  </Text>
+                )}
+                {isCurrent && (
+                  <Text style={[styles.rowSub, { color: "#6366F1" }]}>
+                    ⏳ Sauvegarde en cours…
+                  </Text>
+                )}
               </View>
-              {isDone ? (
+              {isCurrent ? (
+                <ActivityIndicator size={16} color="#6366F1" />
+              ) : isDone ? (
                 <CheckCircle size={18} color="#4ADE80" strokeWidth={2} />
               ) : (
-                <Circle size={18} color={colors.border} strokeWidth={2} />
+                <Save size={16} color={colors.textMuted} strokeWidth={1.8} />
               )}
             </View>
           );
         })}
 
-        {/* Avertissement sections manquantes */}
-        {done < total && (
+        {/* ── Avertissement sections manquantes ── */}
+        {done < total && !autoSaving && (
           <View
             style={[
               styles.warning,
-              { backgroundColor: "#F59E0B10", borderColor: "#F59E0B30" },
+              { backgroundColor: "#6366F110", borderColor: "#6366F140" },
             ]}
           >
             <Text
               style={{
-                color: "#F59E0B",
+                color: "#6366F1",
                 fontSize: 12,
                 fontFamily: "SpaceGrotesk_400Regular",
                 lineHeight: 18,
               }}
             >
-              ⚠ {total - done} section{total - done > 1 ? "s" : ""} non
-              enregistrée{total - done > 1 ? "s" : ""}. Vous pouvez soumettre
-              mais l'audit sera incomplet.
+              ℹ {total - done} section{total - done > 1 ? "s" : ""} non
+              enregistrée{total - done > 1 ? "s" : ""}. Elles seront
+              sauvegardées automatiquement à la soumission.
             </Text>
           </View>
         )}
 
-        {/* Disclaimer */}
+        {/* ── Disclaimer ── */}
         <Text style={[styles.disclaimer, { color: colors.textMuted }]}>
           En soumettant, vous confirmez que toutes les informations sont exactes
           et conformes à votre visite terrain.
         </Text>
 
-        {/* Bouton soumission */}
+        {/* ── Bouton soumission ── */}
         <TouchableOpacity
           onPress={onSubmit}
-          disabled={submitting}
-          style={[styles.submitBtn, { opacity: submitting ? 0.7 : 1 }]}
+          disabled={isProcessing}
+          style={[styles.submitBtn, { opacity: isProcessing ? 0.7 : 1 }]}
         >
-          {submitting ? (
+          {isProcessing ? (
             <ActivityIndicator color="#0a1a0a" size="small" />
           ) : (
             <Send size={18} color="#0a1a0a" strokeWidth={2.5} />
           )}
           <Text style={styles.submitText}>
-            {submitting ? "Soumission en cours…" : "Soumettre l'audit"}
+            {autoSaving
+              ? `Sauvegarde… (${autoSaveProgress.done}/${autoSaveProgress.total})`
+              : submitting
+                ? "Soumission en cours…"
+                : "Soumettre l'audit"}
           </Text>
         </TouchableOpacity>
       </SectionCard>
@@ -155,6 +217,27 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginBottom: 16,
   },
+  autoSaveBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  autoSaveTitle: {
+    fontSize: 12,
+    fontFamily: "SpaceGrotesk_600SemiBold",
+    marginBottom: 2,
+  },
+  autoSaveSub: {
+    fontSize: 11,
+    fontFamily: "SpaceGrotesk_400Regular",
+    marginBottom: 6,
+  },
+  autoSaveBar: { height: 4, borderRadius: 2, overflow: "hidden" },
+  autoSaveBarFill: { height: 4, borderRadius: 2, backgroundColor: "#6366F1" },
   row: {
     flexDirection: "row",
     alignItems: "center",

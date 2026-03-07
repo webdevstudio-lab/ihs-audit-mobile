@@ -27,7 +27,6 @@ import AuditStepEarthing from "../../src/features/audit/components/AuditStepEart
 import AuditStepClientLoad from "../../src/features/audit/components/AuditStepClientLoad";
 import AuditStepSummary from "../../src/features/audit/components/AuditStepSummary";
 
-// ── Étapes ────────────────────────────────────────────────────────────────────
 const STEPS = [
   { key: "general", label: "Général", icon: "📋" },
   { key: "compteur", label: "Compteur CIE", icon: "⚡" },
@@ -41,7 +40,6 @@ const STEPS = [
   { key: "summary", label: "Résumé", icon: "✅" },
 ];
 
-// ── Champs numériques ─────────────────────────────────────────────────────────
 const NUM_FIELDS = new Set([
   "indexValue",
   "measuredVoltage",
@@ -77,14 +75,8 @@ const NUM_FIELDS = new Set([
   "estimatedPowerW",
 ]);
 
-// Mapping stepKey → type API
 const TYPE_MAP = { compteur: "compteurCIE" };
 
-/**
- * Nettoie le payload avant envoi API :
- * - supprime les champs vides/null
- * - convertit strings numériques en number
- */
 function buildPayload(obj) {
   const result = {};
   for (const [k, v] of Object.entries(obj)) {
@@ -96,14 +88,11 @@ function buildPayload(obj) {
     if (NUM_FIELDS.has(k)) {
       const n = parseFloat(v);
       if (!isNaN(n)) result[k] = n;
-    } else {
-      result[k] = v;
-    }
+    } else result[k] = v;
   }
   return result;
 }
 
-// ── États initiaux ────────────────────────────────────────────────────────────
 const INIT = {
   general: {
     general: "",
@@ -259,7 +248,6 @@ const INIT = {
   },
 };
 
-// ── Composant principal ───────────────────────────────────────────────────────
 export default function AuditScreen() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
@@ -272,6 +260,12 @@ export default function AuditScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [formData, setFormData] = useState({ ...INIT });
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [autoSaveProgress, setAutoSaveProgress] = useState({
+    total: 0,
+    done: 0,
+    current: "",
+  });
   const [photos, setPhotos] = useState({
     general: [],
     compteur: [],
@@ -284,7 +278,7 @@ export default function AuditScreen() {
     clientLoad: [],
   });
 
-  // ── Chargement données existantes ─────────────────────────────────────────
+  // ── Chargement ──────────────────────────────────────────────────────────────
   useEffect(() => {
     async function loadAudit() {
       try {
@@ -292,7 +286,6 @@ export default function AuditScreen() {
         const data = res.data?.data || res.data;
         if (!data) return;
 
-        // Section générale — commentaires
         if (data.comments) {
           setFormData((prev) => ({
             ...prev,
@@ -305,7 +298,6 @@ export default function AuditScreen() {
           }));
         }
 
-        // Section générale — données site
         if (data.site) {
           setFormData((prev) => ({
             ...prev,
@@ -336,7 +328,6 @@ export default function AuditScreen() {
           }
         }
 
-        // Équipements
         const EQUIP_KEYS = [
           "compteur",
           "generator",
@@ -356,7 +347,7 @@ export default function AuditScreen() {
           const prefilled = {};
           for (const [k, v] of Object.entries(equip)) {
             if (v === null || v === undefined) continue;
-            if (["_id", "audit", "__v"].includes(k)) continue;
+            if (["_id", "audit", "__v", "photos"].includes(k)) continue; // ← ignore photos[]
             prefilled[k] = typeof v === "number" ? String(v) : v;
           }
 
@@ -370,7 +361,6 @@ export default function AuditScreen() {
           setSaved((prev) => ({ ...prev, [key]: true }));
         }
 
-        // ClientLoads
         if (data.clientLoads?.length) {
           const clData = {
             MTN: { ...INIT.clientLoad.MTN },
@@ -403,7 +393,7 @@ export default function AuditScreen() {
     loadAudit();
   }, [id]);
 
-  // ── Handlers ─────────────────────────────────────────────────────────────
+  // ── Handlers ────────────────────────────────────────────────────────────────
   function handleChange(section, key, value) {
     setFormData((prev) => ({
       ...prev,
@@ -416,11 +406,10 @@ export default function AuditScreen() {
     setPhotos((prev) => ({ ...prev, [section]: newPhotos }));
   }
 
-  // ── Sauvegarde ────────────────────────────────────────────────────────────
+  // ── Sauvegarde ───────────────────────────────────────────────────────────────
   async function handleSave(stepKey) {
     setSaving(true);
     try {
-      // ── 1. Données formulaire ──
       if (stepKey === "general") {
         const d = formData.general;
         const comments = {};
@@ -429,7 +418,6 @@ export default function AuditScreen() {
         if (d.general) comments.general = d.general;
         if (d.urgent) comments.urgent = d.urgent;
         if (d.accessNotes) comments.access = d.accessNotes;
-
         if (d.lat) siteUpdate.lat = d.lat;
         if (d.lng) siteUpdate.lng = d.lng;
         if (d.accessLevel) siteUpdate.accessLevel = d.accessLevel;
@@ -462,7 +450,7 @@ export default function AuditScreen() {
         await auditsApi.saveEquipment(id, type, payload);
       }
 
-      // ── 2. Upload photos ──
+      // Upload photos
       const sectionPhotos = photos[stepKey] || [];
       if (sectionPhotos.length > 0) {
         const { uploaded, failed } = await uploadStepPhotos(
@@ -496,9 +484,41 @@ export default function AuditScreen() {
     }
   }
 
+  // ── Soumission avec auto-save ────────────────────────────────────────────────
   async function handleSubmit() {
     setSubmitting(true);
     try {
+      const unsavedSteps = STEPS.filter(
+        (s) => s.key !== "summary" && s.key !== "clientLoad" && !saved[s.key],
+      ).map((s) => s.key);
+
+      const hasClientLoadData = ["MTN", "Orange", "Moov"].some((client) => {
+        const d = formData.clientLoad[client];
+        return d.btsCount || d.measuredCurrentAmps || d.estimatedPowerW;
+      });
+      if (hasClientLoadData && !saved.clientLoad)
+        unsavedSteps.push("clientLoad");
+
+      if (unsavedSteps.length > 0) {
+        setAutoSaving(true);
+        setAutoSaveProgress({
+          total: unsavedSteps.length,
+          done: 0,
+          current: "",
+        });
+
+        for (const stepKey of unsavedSteps) {
+          setAutoSaveProgress((prev) => ({ ...prev, current: stepKey }));
+          try {
+            await handleSave(stepKey);
+          } catch (e) {
+            console.warn(`[AutoSave] Échec step ${stepKey}:`, e.message);
+          }
+          setAutoSaveProgress((prev) => ({ ...prev, done: prev.done + 1 }));
+        }
+        setAutoSaving(false);
+      }
+
       await auditsApi.submit(id);
       Alert.alert(
         "✅ Audit soumis",
@@ -506,6 +526,7 @@ export default function AuditScreen() {
         [{ text: "OK", onPress: () => router.replace("/(app)/missions") }],
       );
     } catch (e) {
+      setAutoSaving(false);
       Alert.alert(
         "Erreur",
         e.response?.data?.message || "Erreur lors de la soumission",
@@ -515,7 +536,6 @@ export default function AuditScreen() {
     }
   }
 
-  // ── Props communes par step ───────────────────────────────────────────────
   const stepProps = (key) => ({
     data: formData[key],
     onChange: (k, v) => handleChange(key, k, v),
@@ -529,9 +549,7 @@ export default function AuditScreen() {
 
   const step = STEPS[currentStep];
   const isFirst = currentStep === 0;
-  const isLast = currentStep === STEPS.length - 1;
 
-  // ── Écran chargement ──────────────────────────────────────────────────────
   if (loading) {
     return (
       <SafeAreaView
@@ -557,7 +575,6 @@ export default function AuditScreen() {
     );
   }
 
-  // ── Render principal ──────────────────────────────────────────────────────
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
       {/* Top bar */}
@@ -581,7 +598,7 @@ export default function AuditScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      {/* Barre progression */}
+      {/* Barre progression globale */}
       <View style={[styles.progressBg, { backgroundColor: colors.bgElevated }]}>
         <View
           style={[
@@ -653,7 +670,7 @@ export default function AuditScreen() {
         })}
       </ScrollView>
 
-      {/* Contenu étape */}
+      {/* Contenu */}
       <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12 }}>
         {step.key === "general" && (
           <AuditStepGeneral {...stepProps("general")} />
@@ -707,12 +724,14 @@ export default function AuditScreen() {
             )}
             onSubmit={handleSubmit}
             submitting={submitting}
+            autoSaving={autoSaving} // ✅ corrigé
+            autoSaveProgress={autoSaveProgress} // ✅ corrigé
             colors={colors}
           />
         )}
       </View>
 
-      {/* Nav Précédent / Suivant */}
+      {/* Nav */}
       {step.key !== "summary" && (
         <View
           style={[
@@ -757,7 +776,6 @@ export default function AuditScreen() {
   );
 }
 
-// ── Styles ────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
